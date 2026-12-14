@@ -114,6 +114,22 @@ describe('site widget', () => {
     expect(new FormData(form).get(RESPONSE_FIELD)).toBe('fct_token1')
   })
 
+  it('sends the page environment with the challenge request (automation policy)', async () => {
+    const { el, email } = page()
+    renderAll(document)
+    email.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    await until(() => !!getResponse(el))
+    const env = calls[0].body.env as Record<string, unknown>
+    expect(env).toBeTruthy()
+    expect(env.wd).toBe(false)
+    expect(env.ua).toBe(navigator.userAgent)
+    expect(typeof env.pl).toBe('number')
+    // nothing that fingerprints a person
+    expect(Object.keys(env).sort()).toEqual(
+      expect.not.arrayContaining(['canvas', 'fonts', 'audio', 'hw'])
+    )
+  })
+
   it('sends the action and solves once for many interactions', async () => {
     const { el, email } = page(
       'data-sitekey="fcs_pk_test" data-action="booking"'
