@@ -1,3 +1,4 @@
+import { collectEnv } from './env'
 import { ChallengeDetails, isChallengeDetails, solveChallenge } from './solver'
 import {
   ChallengeWidget,
@@ -101,9 +102,11 @@ const solveOnce = async (inst: Instance): Promise<string> => {
   inst.abort?.abort()
   const abort = new AbortController()
   inst.abort = abort
+  // The page's environment, for the site's automation policy (env.ts).
+  const env = await collectEnv()
   const details = await post(
     `${api}/v1/challenge`,
-    { site_key: inst.opts.sitekey, action: inst.opts.action },
+    { site_key: inst.opts.sitekey, action: inst.opts.action, env },
     abort.signal
   )
   if (!isChallengeDetails(details)) throw new Error('invalid challenge')
