@@ -1,3 +1,5 @@
+import { HoldEvidence, showHoldDialog } from './hold'
+
 /**
  * Proof-of-work challenge for signups and passwordless codes.
  *
@@ -19,10 +21,12 @@
 
 export type ChallengeDetails = {
   id: string
-  kind: 'pow'
+  /** `hold`: the proof of work plus a button held for `hold_ms` (hold.ts). */
+  kind: 'pow' | 'hold'
   seed: string
   email_hash: string
   difficulty: number
+  hold_ms?: number
   expires_at: string
 }
 
@@ -40,7 +44,8 @@ export const isChallengeDetails = (
   const v = value as Record<string, unknown> | null
   return (
     !!v &&
-    v.kind === 'pow' &&
+    (v.kind === 'pow' ||
+      (v.kind === 'hold' && typeof v.hold_ms === 'number')) &&
     typeof v.id === 'string' &&
     typeof v.seed === 'string' &&
     typeof v.email_hash === 'string' &&
@@ -395,13 +400,30 @@ type PostResult = {
   code?: string
 }
 
+/** The answer `postWithChallenge` repeats the request with. */
+export type ChallengeAnswer = { id: string; nonce: string; hold?: HoldEvidence }
+
+export type PostWithChallengeOptions = {
+  /**
+   * Shows the manual challenge (`kind: 'hold'`) and resolves with what was
+   * measured of the press. Default: `showHoldDialog`, the library's own modal.
+   * Reject with HoldCancelledError when the person gives up.
+   */
+  onHold?: (challenge: ChallengeDetails) => Promise<HoldEvidence>
+}
+
 /**
  * Sends a request and, if the server asks for a challenge, solves it and sends
  * it again — once. Used by `signup()` and `signInWithPasswordless()`.
+ *
+ * A manual challenge (`kind: 'hold'`) also asks a person to hold a button
+ * (`onHold`, or the default dialog) while the proof of work runs; closing it
+ * rejects with HoldCancelledError and nothing is sent again.
  */
 export const postWithChallenge = async <R extends PostResult>(
-  send: (challenge?: { id: string; nonce: string }) => Promise<R>,
-  onChallenge?: (state: ChallengeState) => void
+  send: (challenge?: ChallengeAnswer) => Promise<R>,
+  onChallenge?: (state: ChallengeState) => void,
+  opts: PostWithChallengeOptions = {}
 ): Promise<R> => {
   // The badge says «Checking…» while the server weighs the request.
   announceBadge('solving')
@@ -425,14 +447,32 @@ export const postWithChallenge = async <R extends PostResult>(
     return first
   }
   announce('solving', onChallenge)
-  let nonce: string
+  let answer: ChallengeAnswer
   try {
-    nonce = await solveChallenge(details)
+    if (details.kind === 'hold') {
+      // Each side stops the other: a cancelled hold ends the proof of work,
+      // and a failed proof of work closes the default dialog.
+      const stopSolving = new AbortController()
+      const stopHolding = new AbortController()
+      const holding = (
+        opts.onHold ??
+        ((c: ChallengeDetails) =>
+          showHoldDialog(c.hold_ms ?? 1500, { signal: stopHolding.signal }))
+      )(details)
+      const solving = solveChallenge(details, { signal: stopSolving.signal })
+      holding.catch(() => stopSolving.abort())
+      solving.catch(() => stopHolding.abort())
+      const [nonce, hold] = await Promise.all([solving, holding])
+      answer = { id: details.id, nonce, hold }
+    } else {
+      answer = { id: details.id, nonce: await solveChallenge(details) }
+    }
   } catch (e) {
     announce('error', onChallenge)
+    // The hold's own error, not the proof of work's AbortError it caused.
     throw e
   }
-  const second = await send({ id: details.id, nonce })
+  const second = await send(answer)
   announce(second.error ? 'error' : 'done', onChallenge)
   return second
 }

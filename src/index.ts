@@ -19,7 +19,21 @@ export {
   postWithChallenge,
   solveChallenge
 } from './solver'
-export type { ChallengeDetails, ChallengeState, SolveOptions } from './solver'
+export type {
+  ChallengeAnswer,
+  ChallengeDetails,
+  ChallengeState,
+  PostWithChallengeOptions,
+  SolveOptions
+} from './solver'
+export {
+  HOLD_TEXTS,
+  HoldCancelledError,
+  createPress,
+  holdTexts,
+  showHoldDialog
+} from './hold'
+export type { HoldDialogOptions, HoldEvidence, HoldTexts } from './hold'
 export {
   mountChallengeWidget,
   mountChallengeWidgets,
