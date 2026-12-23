@@ -20,6 +20,13 @@ is usually ready before the person presses send. If they send earlier, the
 submit waits for the token and continues on its own. The token is posted as
 `faable-challenge-response` and renewed automatically while the form is open.
 
+Inside a form, the widget also adds a hidden trap field (named `website`, or
+`homepage` if the form already has a `website` field). People never see it, so
+it stays empty; bots that fill every input fill it too. Its value goes with the
+answer, and the token's `signals` then include `honeypot` (with the `deny`
+automation policy, verification fails). The field is posted with the form, so
+your server receives it as an empty extra field: ignore it.
+
 With a bundler:
 
 ```ts

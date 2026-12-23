@@ -271,3 +271,76 @@ describe('site widget', () => {
     expect(tag.getAttribute('title')).toBe(tag.getAttribute('aria-label'))
   })
 })
+
+describe('trap field', () => {
+  const trap = (form: HTMLFormElement) =>
+    form.querySelector('input[data-faable-trap]') as HTMLInputElement
+
+  it('adds one hidden trap field to the form, out of reach of a person', () => {
+    const { form, el } = page()
+    render(el, { sitekey: 'fcs_pk_test' })
+    render(el, { sitekey: 'fcs_pk_test' })
+    expect(form.querySelectorAll('input[data-faable-trap]')).toHaveLength(1)
+    const input = trap(form)
+    expect(input.name).toBe('website')
+    expect(input.tabIndex).toBe(-1)
+    expect(input.autocomplete).toBe('off')
+    expect(input.closest('[aria-hidden="true"]')).not.toBeNull()
+  })
+
+  it('never takes the name of a field the form has', () => {
+    document.body.innerHTML = `<form><input name="website"><div class="faable-challenge" data-sitekey="fcs_pk_test"></div></form>`
+    renderAll(document)
+    expect(trap(document.querySelector('form')!).name).toBe('homepage')
+  })
+
+  it('reuses a trap field auth-js already added', () => {
+    const { form, el } = page()
+    const mine = document.createElement('input')
+    mine.setAttribute('data-faable-trap', '')
+    form.appendChild(mine)
+    render(el, { sitekey: 'fcs_pk_test' })
+    expect(form.querySelectorAll('input[data-faable-trap]')).toHaveLength(1)
+  })
+
+  it('an empty trap goes as an empty hp with the answer', async () => {
+    const { el, email } = page()
+    renderAll(document)
+    email.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    await until(() => !!getResponse(el))
+    const answer = calls.find(c => c.url.endsWith('/v1/answer'))!
+    expect(answer.body.hp).toBe('')
+  })
+
+  it('a trap filled after the token asks for a new token that carries it', async () => {
+    const { form, el, email } = page()
+    renderAll(document)
+    const sent: (string | null)[] = []
+    form.addEventListener('submit', ev => {
+      ev.preventDefault()
+      sent.push(new FormData(form).get(RESPONSE_FIELD) as string | null)
+    })
+    email.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    await until(() => !!getResponse(el))
+    trap(form).value = 'https://spam.example'
+    form.requestSubmit()
+    expect(sent).toEqual([]) // held: the token did not carry the trap
+    await until(() => sent.length === 1)
+    expect(sent[0]).toBe('fct_token2')
+    const answers = calls.filter(c => c.url.endsWith('/v1/answer'))
+    expect(answers.map(a => a.body.hp)).toEqual(['', 'https://spam.example'])
+    // that token already carries it: the next send goes straight
+    form.requestSubmit()
+    expect(sent).toHaveLength(2)
+  })
+
+  it('no trap and no hp without a form', async () => {
+    document.body.innerHTML = `<div class="faable-challenge" data-sitekey="fcs_pk_test"></div>`
+    const el = document.querySelector('.faable-challenge')!
+    renderAll(document)
+    await until(() => !!getResponse(el))
+    expect(document.querySelector('input[data-faable-trap]')).toBeNull()
+    const answer = calls.find(c => c.url.endsWith('/v1/answer'))!
+    expect(answer.body).not.toHaveProperty('hp')
+  })
+})
