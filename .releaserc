@@ -1,10 +1,21 @@
 {
-  "branches": [{ "name": "main", "channel": "latest" }],
+  "branches": [
+    {
+      "name": "main",
+      "channel": "latest"
+    }
+  ],
   "repositoryUrl": "https://x-access-token:${GITHUB_TOKEN}@github.com/faablecloud/challenge-js.git",
   "plugins": [
     "@semantic-release/commit-analyzer",
     "@semantic-release/release-notes-generator",
     "@semantic-release/npm",
-    "@semantic-release/github"
+    "@semantic-release/github",
+    [
+      "@semantic-release/exec",
+      {
+        "successCmd": "bash scripts/cdn-publish.sh ${nextRelease.version}"
+      }
+    ]
   ]
 }
