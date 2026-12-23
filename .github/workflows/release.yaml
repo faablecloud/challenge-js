@@ -25,7 +25,11 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run format:check
-      - name: Release
-        run: npx -y semantic-release@25
+      # npm publish, then scripts/cdn-publish.sh: tells the CDN origin
+      # (packages-cdn) to re-check npm now; the origin purges Fastly itself, so
+      # challenge.faable.com/v1/api.js serves the release.
+      - name: Release (npm publish + challenge.faable.com)
+        run: npx -y -p semantic-release@25 -p @semantic-release/exec@7 semantic-release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CDN_PURGE_TOKEN: ${{ secrets.CDN_PURGE_TOKEN }}
