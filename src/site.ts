@@ -1,5 +1,6 @@
 import { collectEnv } from './env'
 import { ChallengeDetails, isChallengeDetails, solveChallenge } from './solver'
+import { addTrap, trapFilled } from './trap'
 import {
   ChallengeWidget,
   ChallengeWidgetOptions,
@@ -52,6 +53,10 @@ type Instance = {
   opts: RenderOptions
   widget: ChallengeWidget
   input: HTMLInputElement | null
+  /** The hidden trap field (trap.ts), in a form only. */
+  trap: HTMLInputElement | null
+  /** Whether the current token was asked for with the trap filled. */
+  tokenTrapped: boolean
   token: string | null
   running: Promise<string> | null
   abort: AbortController | null
@@ -113,12 +118,19 @@ const solveOnce = async (inst: Instance): Promise<string> => {
   const nonce = await solveChallenge(details as ChallengeDetails, {
     signal: abort.signal
   })
+  // What goes as hp is what the token carries: read it once.
+  const hp = inst.trap ? inst.trap.value : undefined
   const answer = await post(
     `${api}/v1/answer`,
-    { id: details.id, nonce },
+    {
+      id: details.id,
+      nonce,
+      ...(hp !== undefined ? { hp } : {})
+    },
     abort.signal
   )
   if (typeof answer.token !== 'string') throw new Error('invalid answer')
+  inst.tokenTrapped = !!hp && hp.trim() !== ''
   schedule(inst, answer.expires_at)
   return answer.token
 }
@@ -201,6 +213,8 @@ export const render = (el: Element, opts: RenderOptions): string => {
     opts,
     widget,
     input,
+    trap: form && typeof document !== 'undefined' ? addTrap(form) : null,
+    tokenTrapped: false,
     token: null,
     running: null,
     abort: null,
@@ -236,6 +250,11 @@ export const render = (el: Element, opts: RenderOptions): string => {
     // A send before the token: hold it, solve, and send again.
     let resubmitting = false
     const onSubmit = (ev: Event) => {
+      // A trap filled after the token was issued: that token does not carry
+      // it, so ask for a new one that does.
+      if (inst.token && !inst.tokenTrapped && trapFilled(inst.trap)) {
+        setToken(inst, null)
+      }
       if (inst.token || resubmitting) return
       ev.preventDefault()
       ev.stopImmediatePropagation()
