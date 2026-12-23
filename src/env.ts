@@ -4,10 +4,10 @@
  * service turns into automation signals (`challenge/src/risk/automation.ts`).
  * The page challenge's interstitial reads the same fields.
  *
- * Nothing here identifies a person: no canvas, no fonts, no audio, no
- * hardware — only what says "this browser is driven by a program": the
- * WebDriver flag, the User-Agent as the page sees it, and properties headless
- * Chromium is known to lack. It never throws and never waits more than a few
+ * Nothing here identifies a person: no canvas, no fonts, no audio — only
+ * what says "this browser is driven by a program": the WebDriver flag, the
+ * User-Agent as the page sees it, properties headless Chromium is known to
+ * lack, and the number of CPU cores (against the proof of work's speed). It never throws and never waits more than a few
  * milliseconds: a form is never slower because of it.
  */
 export type ClientEnv = {
@@ -22,6 +22,9 @@ export type ClientEnv = {
   oh?: number
   np?: string
   pq?: string
+  /** navigator.hardwareConcurrency: the service weighs the proof of work's
+   * speed against it (auth §672 F0). */
+  hc?: number
 }
 
 export const collectEnv = async (timeoutMs = 50): Promise<ClientEnv> => {
@@ -39,6 +42,8 @@ export const collectEnv = async (timeoutMs = 50): Promise<ClientEnv> => {
       env.brands = (n.userAgentData.brands ?? []).map(b => b.brand)
       env.mobile = !!n.userAgentData.mobile
     }
+    if (typeof n.hardwareConcurrency === 'number')
+      env.hc = n.hardwareConcurrency
     if (typeof window !== 'undefined') {
       env.chrome = 'chrome' in window
       env.ow = window.outerWidth

@@ -124,6 +124,7 @@ describe('site widget', () => {
     expect(env.wd).toBe(false)
     expect(env.ua).toBe(navigator.userAgent)
     expect(typeof env.pl).toBe('number')
+    expect(env.hc).toBe(navigator.hardwareConcurrency)
     // nothing that fingerprints a person
     expect(Object.keys(env).sort()).toEqual(
       expect.not.arrayContaining(['canvas', 'fonts', 'audio', 'hw'])
