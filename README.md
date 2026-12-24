@@ -74,4 +74,29 @@ minutes, for your site's domains, and can be verified once.
 auth-js builds its signup protection on the same solver and widget
 (`solveChallenge`, `postWithChallenge`, `mountChallengeWidget`), exported here.
 
+### Hold to continue
+
+When a signup's risk is high and the application asked for it, Faable Auth
+answers with a challenge of `kind: 'hold'`: the proof of work plus a button the
+person holds for 1.5 seconds (Space or Enter held works too).
+`postWithChallenge` shows `showHoldDialog`, a small modal in its own shadow DOM
+(English, Spanish or Catalan, from the page's `lang`), while the proof of work
+runs, and sends both back. Pass `onHold` to draw your own:
+
+```ts
+import {
+  HoldCancelledError,
+  createPress,
+  postWithChallenge
+} from '@faable/challenge'
+
+await postWithChallenge(send, onChallenge, {
+  onHold: challenge => myHoldModal(challenge.hold_ms) // resolves with createPress(…).done(…)
+})
+```
+
+Closing the dialog rejects with `HoldCancelledError` and nothing is sent again.
+The server waits for the hold by its own clock; what the page measured of the
+press only feeds the risk score.
+
 License: MIT.
