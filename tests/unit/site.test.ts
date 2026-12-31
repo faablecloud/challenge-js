@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MIN_TRACKED_MS, __resetInteraction } from '../../src/interaction'
 import {
   RESPONSE_FIELD,
   execute,
@@ -39,6 +40,7 @@ const json = (status: number, body: unknown) =>
   })
 
 beforeEach(() => {
+  __resetInteraction(true)
   calls = []
   failChallenge = false
   issued = 0
@@ -343,5 +345,90 @@ describe('trap field', () => {
     expect(document.querySelector('input[data-faable-trap]')).toBeNull()
     const answer = calls.find(c => c.url.endsWith('/v1/answer'))!
     expect(answer.body).not.toHaveProperty('hp')
+  })
+})
+
+describe('how the form was used (§695)', () => {
+  const later = () => {
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now + MIN_TRACKED_MS)
+  }
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+  const type = (el: Element) => {
+    el.dispatchEvent(new Event('focusin', { bubbles: true }))
+    el.dispatchEvent(new Event('keydown', { bubbles: true }))
+  }
+
+  it('goes with the token the form posts, counted up to the send', async () => {
+    const { form, el, email } = page()
+    render(el, { sitekey: 'fcs_pk_test' })
+    email.dispatchEvent(new Event('focusin', { bubbles: true }))
+    await until(() => getResponse() === 'fct_token1')
+    // Issued at the first focus, before anyone typed.
+    type(email)
+    later()
+    const sent: unknown[] = []
+    form.addEventListener('submit', ev => {
+      ev.preventDefault()
+      sent.push(new FormData(form).get(RESPONSE_FIELD), getResponse())
+    })
+    form.requestSubmit()
+    expect(sent).toEqual(['fct_token1-f2k1p0m0t0', 'fct_token1-f2k1p0m0t0'])
+    // Sent again (a validation error the first time): counted again, once.
+    type(email)
+    form.requestSubmit()
+    expect(sent[2]).toBe('fct_token1-f3k1p0m0t0')
+    // A reset drops it with its token.
+    reset()
+    expect(getResponse()).toBeNull()
+  })
+
+  it('goes with a send that waited for the token', async () => {
+    const { form, el, email } = page()
+    render(el, { sitekey: 'fcs_pk_test', execution: 'manual' })
+    type(email)
+    later()
+    const sent: unknown[] = []
+    form.addEventListener('submit', ev => {
+      ev.preventDefault()
+      sent.push(new FormData(form).get(RESPONSE_FIELD))
+    })
+    form.requestSubmit()
+    await until(() => sent.length === 1)
+    expect(sent[0]).toBe('fct_token1-f1k1p0m0t0')
+  })
+
+  it('a token read before the send goes without it', async () => {
+    const { el } = page()
+    render(el, { sitekey: 'fcs_pk_test' })
+    later()
+    expect(await execute()).toBe('fct_token1')
+    expect(getResponse()).toBe('fct_token1')
+  })
+
+  it('a token read by code: with it once someone used the page', async () => {
+    const { el, email } = page()
+    render(el, { sitekey: 'fcs_pk_test' })
+    await execute()
+    type(email)
+    later()
+    expect(await execute()).toBe('fct_token1-f1k1p0m0t0')
+  })
+
+  it('execute() inside the submit says what the form posts, used or not', async () => {
+    const { form, el } = page()
+    render(el, { sitekey: 'fcs_pk_test', execution: 'load' })
+    await until(() => !!getResponse())
+    later()
+    expect(await execute()).toBe('fct_token1')
+    const sent: Promise<string>[] = []
+    form.addEventListener('submit', ev => {
+      ev.preventDefault()
+      sent.push(execute())
+    })
+    form.requestSubmit()
+    expect(await sent[0]).toBe('fct_token1-f0k0p0m0t0')
   })
 })
