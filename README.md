@@ -27,6 +27,15 @@ answer, and the token's `signals` then include `honeypot` (with the `deny`
 automation policy, verification fails). The field is posted with the form, so
 your server receives it as an empty extra field: ignore it.
 
+When the form is sent, the widget adds to the token how the form was used, as
+counters: focus events, whether a key was pressed or something pasted, pointer
+moves and taps (`fct_…-f3k1p0m57t0`). Never what was typed nor where. Send the
+token to verify as it comes. A form sent with none of that gets the
+`no-interaction` signal, which only informs. A token you read yourself
+(`execute()`, `getResponse()`, the callback) before the form's submit carries
+them only once they show someone using the page, so reading it early never marks
+anyone.
+
 With a bundler:
 
 ```ts

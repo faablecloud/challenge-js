@@ -1,4 +1,9 @@
 import { collectEnv } from './env'
+import {
+  trackInteraction,
+  withInteraction,
+  withInteractionSeen
+} from './interaction'
 import { ChallengeDetails, isChallengeDetails, solveChallenge } from './solver'
 import { addTrap, trapFilled } from './trap'
 import {
@@ -58,6 +63,8 @@ type Instance = {
   /** Whether the current token was asked for with the trap filled. */
   tokenTrapped: boolean
   token: string | null
+  /** The token as the form was last sent with it: how it was used, added. */
+  sent: string | null
   running: Promise<string> | null
   abort: AbortController | null
   timer: ReturnType<typeof setTimeout> | null
@@ -99,7 +106,15 @@ const safely = (fn: (() => void) | undefined) => {
 
 const setToken = (inst: Instance, token: string | null) => {
   inst.token = token
+  inst.sent = null
   if (inst.input) inst.input.value = token ?? ''
+}
+
+/** The form is being sent: its token takes how the form was used. */
+const stamp = (inst: Instance) => {
+  if (!inst.token) return
+  inst.sent = withInteraction(inst.token)
+  if (inst.input) inst.input.value = inst.sent
 }
 
 const solveOnce = async (inst: Instance): Promise<string> => {
@@ -163,7 +178,7 @@ const run = (inst: Instance): Promise<string> => {
     .then(token => {
       setToken(inst, token)
       inst.widget.setState('done')
-      safely(() => inst.opts.callback?.(token))
+      safely(() => inst.opts.callback?.(given(inst, token)))
       return token
     })
     .catch(err => {
@@ -216,11 +231,13 @@ export const render = (el: Element, opts: RenderOptions): string => {
     trap: form && typeof document !== 'undefined' ? addTrap(form) : null,
     tokenTrapped: false,
     token: null,
+    sent: null,
     running: null,
     abort: null,
     timer: null,
     cleanup: []
   }
+  trackInteraction()
   INSTANCES.set(inst.id, inst)
   BY_ELEMENT.set(el, inst)
 
@@ -255,7 +272,10 @@ export const render = (el: Element, opts: RenderOptions): string => {
       if (inst.token && !inst.tokenTrapped && trapFilled(inst.trap)) {
         setToken(inst, null)
       }
-      if (inst.token || resubmitting) return
+      if (inst.token || resubmitting) {
+        stamp(inst)
+        return
+      }
       ev.preventDefault()
       ev.stopImmediatePropagation()
       const submitter = (ev as SubmitEvent).submitter ?? undefined
@@ -266,6 +286,8 @@ export const render = (el: Element, opts: RenderOptions): string => {
             if (typeof form.requestSubmit === 'function') {
               form.requestSubmit(submitter as HTMLElement | undefined)
             } else {
+              // No submit event from this one.
+              stamp(inst)
               form.submit()
             }
           } finally {
@@ -288,15 +310,24 @@ export const render = (el: Element, opts: RenderOptions): string => {
   return inst.id
 }
 
-/** The current response token, or null while there is none. */
-export const getResponse = (ref?: string | Element): string | null =>
-  resolveInstance(ref)?.token ?? null
+/** What an integrator gets: what the form posted, once it was sent. */
+const given = (inst: Instance, token: string): string =>
+  inst.sent ?? withInteractionSeen(token)
+
+/**
+ * The current response token, or null while there is none. It may carry how
+ * the form was used (interaction.ts): send it to verify as it comes.
+ */
+export const getResponse = (ref?: string | Element): string | null => {
+  const inst = resolveInstance(ref)
+  return inst?.token ? given(inst, inst.token) : null
+}
 
 /** Solves now (execution: 'manual'), resolving with the token. */
 export const execute = (ref?: string | Element): Promise<string> => {
   const inst = resolveInstance(ref)
   if (!inst) return Promise.reject(new Error('Faable Challenge: no widget'))
-  return run(inst)
+  return run(inst).then(token => given(inst, token))
 }
 
 /**
