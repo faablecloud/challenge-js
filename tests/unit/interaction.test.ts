@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import {
   MIN_TRACKED_MS,
   __resetInteraction,
+  readInteraction,
   trackInteraction,
   withInteraction
 } from '../../src/interaction'
@@ -60,4 +61,40 @@ it('events a script raised do not count, and counters stop at 999', () => {
   raise('pointermove', 1_200)
   vi.advanceTimersByTime(MIN_TRACKED_MS)
   expect(withInteraction(TOKEN)).toBe(`${TOKEN}-f0k0p0m999t0`)
+})
+
+it('a client that sends the counters itself reads a copy, once they ran enough', () => {
+  expect(readInteraction()).toBeUndefined()
+  trackInteraction()
+  raise('touchstart')
+  vi.advanceTimersByTime(MIN_TRACKED_MS - 1)
+  expect(readInteraction()).toBeUndefined()
+  vi.advanceTimersByTime(1)
+  const ix = readInteraction()!
+  expect(ix).toEqual({ f: 0, k: false, p: false, m: 0, t: 1 })
+  ix.t = 99
+  expect(readInteraction()?.t).toBe(1)
+})
+
+it('events a script raises do not count', () => {
+  __resetInteraction()
+  trackInteraction()
+  for (const type of [
+    'focusin',
+    'keydown',
+    'paste',
+    'pointermove',
+    'touchstart'
+  ])
+    raise(type)
+  vi.advanceTimersByTime(MIN_TRACKED_MS)
+  expect(readInteraction()).toEqual({ f: 0, k: false, p: false, m: 0, t: 0 })
+})
+
+it('a document without listeners (a shim, a server) is left alone', () => {
+  vi.stubGlobal('document', {})
+  expect(() => trackInteraction()).not.toThrow()
+  vi.unstubAllGlobals()
+  vi.advanceTimersByTime(MIN_TRACKED_MS)
+  expect(readInteraction()).toBeUndefined()
 })

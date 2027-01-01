@@ -83,6 +83,11 @@ minutes, for your site's domains, and can be verified once.
 auth-js builds its signup protection on the same solver and widget
 (`solveChallenge`, `postWithChallenge`, `mountChallengeWidget`), exported here.
 
+auth-js also sends how the page was used, as counters, with each signup:
+`trackInteraction()` starts them and `readInteraction()` gives them, or
+`undefined` in their first two seconds. They are the widget's own, so both
+products read a form the same way.
+
 ### Hold to continue
 
 When a signup's risk is high and the application asked for it, Faable Auth
