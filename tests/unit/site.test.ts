@@ -18,6 +18,7 @@ type Call = { url: string; body: Record<string, unknown> }
 let calls: Call[] = []
 let failChallenge = false
 let issued = 0
+let hold = false
 
 const accepts = (seed: string, bind: string, nonce: string, bits: number) => {
   const d = createHash('sha256').update(`${seed}:${bind}:${nonce}`).digest()
@@ -44,6 +45,7 @@ beforeEach(() => {
   calls = []
   failChallenge = false
   issued = 0
+  hold = false
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init: RequestInit) => {
@@ -54,7 +56,7 @@ beforeEach(() => {
         issued++
         return json(200, {
           id: `c${issued}`,
-          kind: 'pow',
+          ...(hold ? { kind: 'hold', hold_ms: 40 } : { kind: 'pow' }),
           seed: `seed${issued}`,
           email_hash: 'bind',
           difficulty: 8,
@@ -430,5 +432,93 @@ describe('how the form was used (§695)', () => {
     })
     form.requestSubmit()
     expect(await sent[0]).toBe('fct_token1-f0k0p0m0t0')
+  })
+})
+
+describe('hold to continue', () => {
+  const dialog = () =>
+    document.querySelector('[data-faable-hold]')?.shadowRoot ?? null
+  const press = () =>
+    dialog()!
+      .querySelector('.hold')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+  const answers = () => calls.filter(c => c.url.endsWith('/v1/answer'))
+  const challenges = () => calls.filter(c => c.url.endsWith('/v1/challenge'))
+
+  it('waits for the send, then asks, and the form goes on with the press', async () => {
+    hold = true
+    const { form, el } = page()
+    const sent = vi.fn((e: Event) => e.preventDefault())
+    form.addEventListener('submit', sent)
+    const seen: string[] = []
+    render(el, {
+      sitekey: 'fcs_pk_test',
+      execution: 'load',
+      'before-interactive-callback': () => seen.push('before'),
+      'after-interactive-callback': () => seen.push('after'),
+      'error-callback': () => seen.push('error')
+    })
+    await until(() => challenges().length === 1)
+    await new Promise(r => setTimeout(r, 50))
+    expect(challenges()[0].body.hold).toBe(true)
+    expect(dialog()).toBeNull()
+    expect(getResponse(el)).toBeNull()
+
+    form.requestSubmit()
+    await until(() => !!dialog())
+    expect(sent).not.toHaveBeenCalled()
+    press()
+    await until(() => sent.mock.calls.length === 1)
+    // The same challenge that was waiting, not another one.
+    expect(challenges()).toHaveLength(1)
+    expect(answers()[0].body.hold).toMatchObject({ via: 'keyboard' })
+    expect(hidden(form).value).toBe('fct_token1')
+    expect(seen).toEqual(['before', 'after'])
+  })
+
+  it('a send while the first check is still on its way asks once', async () => {
+    hold = true
+    const { form, el } = page()
+    const sent = vi.fn((e: Event) => e.preventDefault())
+    form.addEventListener('submit', sent)
+    render(el, { sitekey: 'fcs_pk_test', execution: 'load' })
+    form.requestSubmit()
+    await until(() => !!dialog())
+    press()
+    await until(() => sent.mock.calls.length === 1)
+    expect(challenges()).toHaveLength(1)
+  })
+
+  it('cancelled: nothing is sent, and the page is told', async () => {
+    hold = true
+    const { form, el } = page()
+    const sent = vi.fn((e: Event) => e.preventDefault())
+    form.addEventListener('submit', sent)
+    const failed = vi.fn()
+    render(el, {
+      sitekey: 'fcs_pk_test',
+      execution: 'load',
+      'error-callback': failed
+    })
+    form.requestSubmit()
+    await until(() => !!dialog())
+    ;(dialog()!.querySelector('.cancel') as HTMLButtonElement).click()
+    await until(() => failed.mock.calls.length === 1)
+    expect(failed.mock.calls[0][0]).toMatchObject({
+      code: 'challenge_cancelled'
+    })
+    expect(sent).not.toHaveBeenCalled()
+    expect(answers()).toHaveLength(0)
+    expect(dialog()).toBeNull()
+  })
+
+  it('execute() is someone asking: it opens the dialog', async () => {
+    hold = true
+    const { el } = page()
+    render(el, { sitekey: 'fcs_pk_test', execution: 'manual' })
+    const token = execute(el)
+    await until(() => !!dialog())
+    press()
+    expect(await token).toMatch(/^fct_token1/)
   })
 })

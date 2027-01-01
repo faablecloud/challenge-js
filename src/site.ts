@@ -1,4 +1,5 @@
 import { collectEnv } from './env'
+import { showHoldDialog } from './hold'
 import {
   trackInteraction,
   withInteraction,
@@ -28,6 +29,11 @@ import {
  * typing), so by the time the person presses send the token is there. If they
  * send before it is, the submit waits for it and goes on by itself. The token
  * lasts 5 minutes: while the form is on the page it is renewed on its own.
+ *
+ * A site may ask for a button to be held when the score is high (`kind:
+ * 'hold'`, hold.ts). Nobody sees it out of the blue: a check that runs on its
+ * own leaves it pending, and the dialog opens when the person sends the form,
+ * clicks the badge or the page calls `execute()`.
  */
 
 export const DEFAULT_API = 'https://challenge.faable.com'
@@ -50,6 +56,10 @@ export type RenderOptions = ChallengeWidgetOptions & {
   callback?: (token: string) => void
   'expired-callback'?: () => void
   'error-callback'?: (error: unknown) => void
+  /** The dialog of «hold to continue» is about to open. */
+  'before-interactive-callback'?: () => void
+  /** It closed: held, or cancelled (then `error-callback` follows). */
+  'after-interactive-callback'?: () => void
 }
 
 type Instance = {
@@ -67,9 +77,17 @@ type Instance = {
   sent: string | null
   running: Promise<string> | null
   abort: AbortController | null
+  /** A challenge that waits for a person, and until when it is good. */
+  pending: { details: ChallengeDetails; until: number } | null
   timer: ReturnType<typeof setTimeout> | null
   cleanup: (() => void)[]
 }
+
+// Less than the server's 5 minutes, by this page's clock.
+const PENDING_MS = 240_000
+
+/** The check needs a person, and nobody asked for it yet. Not an error. */
+class NeedsPerson extends Error {}
 
 const INSTANCES = new Map<string, Instance>()
 const BY_ELEMENT = new WeakMap<Element, Instance>()
@@ -117,22 +135,70 @@ const stamp = (inst: Instance) => {
   if (inst.input) inst.input.value = inst.sent
 }
 
-const solveOnce = async (inst: Instance): Promise<string> => {
+/** The button, with the proof of work running behind it. */
+const holdAndSolve = async (
+  inst: Instance,
+  details: ChallengeDetails,
+  abort: AbortController
+) => {
+  // Each side stops the other, and a reset or a remove stops both.
+  const stop = new AbortController()
+  abort.signal.addEventListener('abort', () => stop.abort())
+  safely(() => inst.opts['before-interactive-callback']?.())
+  try {
+    const holding = showHoldDialog(details.hold_ms ?? 1500, {
+      lang: inst.opts.locale,
+      signal: stop.signal
+    })
+    const solving = solveChallenge(details, { signal: stop.signal })
+    solving.catch(() => stop.abort())
+    // First the hold: its cancellation is the reason, not the abort it causes.
+    const hold = await holding.catch(err => {
+      stop.abort()
+      throw err
+    })
+    return { nonce: await solving, hold }
+  } finally {
+    safely(() => inst.opts['after-interactive-callback']?.())
+  }
+}
+
+const solveOnce = async (inst: Instance, person: boolean): Promise<string> => {
   const api = (inst.opts.api ?? DEFAULT_API).replace(/\/$/, '')
   inst.abort?.abort()
   const abort = new AbortController()
   inst.abort = abort
-  // The page's environment, for the site's automation policy (env.ts).
-  const env = await collectEnv()
-  const details = await post(
-    `${api}/v1/challenge`,
-    { site_key: inst.opts.sitekey, action: inst.opts.action, env },
-    abort.signal
-  )
+  const waiting = inst.pending
+  inst.pending = null
+  let details: unknown
+  if (waiting && waiting.until > Date.now()) details = waiting.details
+  else {
+    // The page's environment, for the site's automation policy (env.ts).
+    const env = await collectEnv()
+    details = await post(
+      `${api}/v1/challenge`,
+      {
+        site_key: inst.opts.sitekey,
+        action: inst.opts.action,
+        env,
+        // This widget can show the button.
+        hold: true
+      },
+      abort.signal
+    )
+  }
   if (!isChallengeDetails(details)) throw new Error('invalid challenge')
-  const nonce = await solveChallenge(details as ChallengeDetails, {
-    signal: abort.signal
-  })
+  if (details.kind === 'hold' && !person) {
+    inst.pending = waiting ?? { details, until: Date.now() + PENDING_MS }
+    throw new NeedsPerson()
+  }
+  const { nonce, hold } =
+    details.kind === 'hold'
+      ? await holdAndSolve(inst, details, abort)
+      : {
+          nonce: await solveChallenge(details, { signal: abort.signal }),
+          hold: undefined
+        }
   // What goes as hp is what the token carries: read it once.
   const hp = inst.trap ? inst.trap.value : undefined
   const answer = await post(
@@ -140,7 +206,8 @@ const solveOnce = async (inst: Instance): Promise<string> => {
     {
       id: details.id,
       nonce,
-      ...(hp !== undefined ? { hp } : {})
+      ...(hp !== undefined ? { hp } : {}),
+      ...(hold ? { hold } : {})
     },
     abort.signal
   )
@@ -170,11 +237,19 @@ const schedule = (inst: Instance, expires_at: unknown) => {
   )
 }
 
-const run = (inst: Instance): Promise<string> => {
+/** `person`: someone is there to hold a button, if it takes one. */
+const run = (inst: Instance, person = false): Promise<string> => {
   if (inst.token) return Promise.resolve(inst.token)
-  if (inst.running) return inst.running
+  if (inst.running) {
+    return person
+      ? inst.running.catch(err => {
+          if (err instanceof NeedsPerson) return run(inst, true)
+          throw err
+        })
+      : inst.running
+  }
   inst.widget.setState('solving')
-  inst.running = solveOnce(inst)
+  inst.running = solveOnce(inst, person)
     .then(token => {
       setToken(inst, token)
       inst.widget.setState('done')
@@ -182,7 +257,8 @@ const run = (inst: Instance): Promise<string> => {
       return token
     })
     .catch(err => {
-      if ((err as Error)?.name !== 'AbortError') {
+      if (err instanceof NeedsPerson) inst.widget.setState('idle')
+      else if ((err as Error)?.name !== 'AbortError') {
         inst.widget.setState('error')
         safely(() => inst.opts['error-callback']?.(err))
       }
@@ -234,6 +310,7 @@ export const render = (el: Element, opts: RenderOptions): string => {
     sent: null,
     running: null,
     abort: null,
+    pending: null,
     timer: null,
     cleanup: []
   }
@@ -242,10 +319,10 @@ export const render = (el: Element, opts: RenderOptions): string => {
   BY_ELEMENT.set(el, inst)
 
   const execution = opts.execution ?? 'interaction'
-  const start = () => void run(inst).catch(() => {})
+  const start = (person = false) => void run(inst, person).catch(() => {})
 
   // Retry from the error state (click or Enter on the badge).
-  const onRetry = () => start()
+  const onRetry = () => start(true)
   // A click anywhere on the idle badge starts the check, too.
   el.addEventListener('faable-challenge:retry', onRetry)
   el.addEventListener('faable-challenge:activate', onRetry)
@@ -279,7 +356,7 @@ export const render = (el: Element, opts: RenderOptions): string => {
       ev.preventDefault()
       ev.stopImmediatePropagation()
       const submitter = (ev as SubmitEvent).submitter ?? undefined
-      run(inst)
+      run(inst, true)
         .then(() => {
           resubmitting = true
           try {
@@ -327,7 +404,7 @@ export const getResponse = (ref?: string | Element): string | null => {
 export const execute = (ref?: string | Element): Promise<string> => {
   const inst = resolveInstance(ref)
   if (!inst) return Promise.reject(new Error('Faable Challenge: no widget'))
-  return run(inst).then(token => given(inst, token))
+  return run(inst, true).then(token => given(inst, token))
 }
 
 /**
@@ -340,6 +417,7 @@ export const reset = (ref?: string | Element): void => {
   inst.abort?.abort()
   if (inst.timer) clearTimeout(inst.timer)
   inst.timer = null
+  inst.pending = null
   setToken(inst, null)
   inst.widget.reset()
   if ((inst.opts.execution ?? 'interaction') === 'load') {
@@ -385,7 +463,9 @@ const fromDataset = (el: Element): RenderOptions => {
     locale: d.lang,
     callback: callback(d.callback),
     'expired-callback': callback(d.expiredCallback),
-    'error-callback': callback(d.errorCallback)
+    'error-callback': callback(d.errorCallback),
+    'before-interactive-callback': callback(d.beforeInteractiveCallback),
+    'after-interactive-callback': callback(d.afterInteractiveCallback)
   }
 }
 
