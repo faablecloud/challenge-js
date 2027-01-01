@@ -51,8 +51,9 @@ reset(id)
 
 Options (`data-*` attributes or `render()` options): `sitekey`, `action`,
 `execution` (`interaction` · `load` · `manual` with `execute()`),
-`responseField`, `callback`, `expired-callback`, `error-callback`. Theme, size
-and language: `faable-challenge--dark|--light|--auto`,
+`responseField`, `callback`, `expired-callback`, `error-callback`,
+`before-interactive-callback`, `after-interactive-callback`. Theme, size and
+language: `faable-challenge--dark|--light|--auto`,
 `faable-challenge--compact|--normal`, `data-lang="es"`. Events on the element:
 `faable-challenge:solving|done|error|idle`.
 
@@ -89,6 +90,15 @@ auth-js also sends how the page was used, as counters, with each signup:
 products read a form the same way.
 
 ### Hold to continue
+
+A site with **Hold to continue** on (its page in the dashboard) asks for a
+button when the score is high. The widget opens the dialog when the person sends
+the form, clicks the badge or the page calls `execute()`, never on load. Closing
+it calls `error-callback` with a `HoldCancelledError`. Around the dialog,
+`before-interactive-callback` and `after-interactive-callback`: stop your own
+timeouts there.
+
+For signups with Faable Auth:
 
 When a signup's risk is high and the application asked for it, Faable Auth
 answers with a challenge of `kind: 'hold'`: the proof of work plus a button the
