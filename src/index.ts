@@ -35,6 +35,12 @@ export {
 } from './hold'
 export type { HoldDialogOptions, HoldEvidence, HoldTexts } from './hold'
 export {
+  MIN_TRACKED_MS,
+  readInteraction,
+  trackInteraction
+} from './interaction'
+export type { Interaction } from './interaction'
+export {
   mountChallengeWidget,
   mountChallengeWidgets,
   resetChallengeWidgets,

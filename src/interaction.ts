@@ -34,7 +34,12 @@ let listening = false
 
 /** Starts counting, once per page. */
 export const trackInteraction = (): void => {
-  if (tracking || typeof document === 'undefined') return
+  if (
+    tracking ||
+    typeof document === 'undefined' ||
+    typeof document.addEventListener !== 'function'
+  )
+    return
   tracking = { since: Date.now(), ix: { f: 0, k: false, p: false, m: 0, t: 0 } }
   if (listening) return
   listening = true
@@ -55,10 +60,20 @@ export const trackInteraction = (): void => {
   on('touchstart', ix => (ix.t = more(ix.t)))
 }
 
+/**
+ * The counters so far, or `undefined` when they did not run long enough. For
+ * a client that sends them itself: auth-js, as `client_env.ix`.
+ */
+export const readInteraction = (): Interaction | undefined =>
+  tracking && Date.now() - tracking.since >= MIN_TRACKED_MS
+    ? { ...tracking.ix }
+    : undefined
+
 /** The token as the form posts it: with the counters, if they ran enough. */
 export const withInteraction = (token: string): string => {
-  if (!tracking || Date.now() - tracking.since < MIN_TRACKED_MS) return token
-  const { f, k, p, m, t } = tracking.ix
+  const ix = readInteraction()
+  if (!ix) return token
+  const { f, k, p, m, t } = ix
   return `${token}-f${f}k${k ? 1 : 0}p${p ? 1 : 0}m${m}t${t}`
 }
 
